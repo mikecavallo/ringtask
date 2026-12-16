@@ -119,7 +119,20 @@ export async function checkPaymentStatus(paymentId: string): Promise<{
       // Verify the transaction
       const tx = await connection.getParsedTransaction(sig.signature, { maxSupportedTransactionVersion: 0 });
 
-      if (tx && !tx.meta?.err) {
+      // Verify the treasury actually received at least the expected amount.
+      // Without this, any successful tx that merely references the key (e.g. a
+      // 1-lamport self-transfer) would be accepted as payment.
+      let paidEnough = false;
+      if (tx && tx.meta && !tx.meta.err) {
+        const keys = tx.transaction.message.accountKeys.map((k: any) => k.pubkey.toBase58());
+        const idx = keys.indexOf(payment.treasuryAddress);
+        if (idx >= 0) {
+          const received = (tx.meta.postBalances[idx] ?? 0) - (tx.meta.preBalances[idx] ?? 0);
+          paidEnough = received >= Math.floor(payment.amountSol * LAMPORTS_PER_SOL);
+        }
+      }
+
+      if (paidEnough) {
         // Transaction confirmed — add credits
         payment.status = 'confirmed';
         await addCredits(payment.userId, payment.credits);
